@@ -53,6 +53,12 @@ from colors import (
     SCROLLBAR_HANDLE,
     SCROLLBAR_HANDLE_HOVER,
 )
+from formatting import (
+    cursor_after_digits,
+    format_number,
+    group_digits_in_text,
+    strip_separators,
+)
 from icon import SVG_LOGO, get_app_icon
 from version import VERSION
 
@@ -165,6 +171,7 @@ class CalculatorWindow(QDialog):
         self.prompt = QLabel("> ")
         self.calc_input = QLineEdit()
         self.calc_input.setPlaceholderText("")
+        self.calc_input.textEdited.connect(self._on_input_edited)
         self.calc_input.returnPressed.connect(self._on_calc_enter)
 
         self.clear_btn = QPushButton("CLEAR")
@@ -215,25 +222,35 @@ class CalculatorWindow(QDialog):
         self.engine.clear_vars()
 
     def _format_result(self, val: float) -> str:
-        """Format a numeric result nicely — no scientific notation."""
-        if isinstance(val, float):
-            # Whole number → show as integer
-            if val == int(val):
-                return str(int(val))
-            # Otherwise show up to 10 decimal places, strip trailing zeros
-            s = f"{val:.10f}".rstrip("0").rstrip(".")
-            return s
-        return str(val)
+        """Format a numeric result nicely — thousands separators, no exponent."""
+        return format_number(val)
+
+    def _on_input_edited(self, _text: str) -> None:
+        """Regroup the typed text into thousands while the user types."""
+        current = self.calc_input.text()
+        cursor = self.calc_input.cursorPosition()
+        digits_before = sum(1 for ch in current[:cursor] if ch.isdigit())
+        formatted = group_digits_in_text(strip_separators(current))
+        if formatted == current:
+            return
+        self.calc_input.blockSignals(True)
+        self.calc_input.setText(formatted)
+        self.calc_input.setCursorPosition(
+            cursor_after_digits(formatted, digits_before),
+        )
+        self.calc_input.blockSignals(False)
 
     def _on_calc_enter(self):
         text = self.calc_input.text().strip()
         if not text:
             return
 
-        self.calc_history.appendPlainText(f"> {text}")
+        # Keep separators on screen, drop them for evaluation.
+        expr = strip_separators(text)
+        self.calc_history.appendPlainText(f"> {group_digits_in_text(expr)}")
 
         # Special vars command
-        if text.lower() == 'vars':
+        if expr.lower() == 'vars':
             user_vars = self.engine.get_all_vars()
             if user_vars:
                 for k, v in user_vars.items():
@@ -246,10 +263,10 @@ class CalculatorWindow(QDialog):
 
         try:
             # Handle percentage: convert standalone "50%" → "50/100"
-            if '%' in text:
-                processed = re.sub(r'(\d+(?:\.\d+)?)%', r'(\1)/100', text)
+            if '%' in expr:
+                processed = re.sub(r'(\d+(?:\.\d+)?)%', r'(\1)/100', expr)
             else:
-                processed = text
+                processed = expr
 
             result = self.engine.eval(processed)
 
